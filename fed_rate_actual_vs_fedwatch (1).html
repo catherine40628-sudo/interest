@@ -1,0 +1,289 @@
+
+<style>
+  * { box-sizing: border-box; }
+  .evt-btn {
+    font-size: 13px; padding: 6px 14px; border-radius: 3px;
+    border: 1.5px solid #1a56c4; background: transparent;
+    color: #1a56c4; cursor: pointer; font-weight: 500;
+    letter-spacing: 0.02em; transition: all 0.12s;
+  }
+  .evt-btn.active { background: #1a56c4; color: #fff; }
+  .evt-btn:hover:not(.active) { background: #eef3fc; }
+  .tt-box {
+    position: absolute; background: #fff;
+    border: 1.5px solid #1a56c4; border-radius: 3px;
+    padding: 12px 16px; font-size: 13px;
+    pointer-events: none; max-width: 260px; z-index: 10;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+  }
+  .card { border: 1.5px solid #d0d9f0; border-radius: 3px; padding: 13px 15px; background: #fff; }
+  .tag-pill { font-size: 11px; padding: 2px 8px; border-radius: 2px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #fff; }
+</style>
+
+<div style="padding: 1rem 0 0.5rem; font-family: var(--font-sans);">
+  <p style="font-size: 13px; color: #777; margin: 0 0 16px; letter-spacing: 0.03em; text-transform: uppercase;">
+    Fed 基準利率：歷史實際值 vs FedWatch 當下隱含路徑 &nbsp;｜&nbsp; 2015 − 2026
+  </p>
+
+  <div style="display:flex; flex-wrap:wrap; gap:8px; margin-bottom:18px; align-items:center;">
+    <span style="font-size:13px; color:#777; margin-right:4px;">篩選：</span>
+    <button class="evt-btn active" onclick="filterEvents('all',this)">全部</button>
+    <button class="evt-btn" onclick="filterEvents('actual',this)">政策決議</button>
+    <button class="evt-btn" onclick="filterEvents('expect',this)">預期落差</button>
+    <button class="evt-btn" onclick="filterEvents('macro',this)">總體背景</button>
+  </div>
+
+  <div style="position:relative; width:100%; height:400px;">
+    <canvas id="fedChart"></canvas>
+    <div class="tt-box" id="tt" style="display:none;"></div>
+  </div>
+
+  <!-- Legend -->
+  <div style="display:flex; gap:28px; flex-wrap:wrap; margin-top:14px; font-size:13px; color:#555; align-items:center;">
+    <span style="display:flex;align-items:center;gap:7px;">
+      <span style="width:28px;height:3px;background:#aaa;display:inline-block;border-radius:2px;"></span>
+      實際 Fed Funds Rate
+    </span>
+    <span style="display:flex;align-items:center;gap:7px;">
+      <span style="width:28px;height:3px;background:#1a56c4;display:inline-block;border-radius:2px;"></span>
+      FedWatch 當下隱含路徑（2025Q4–2026）
+    </span>
+  </div>
+
+  <div id="eventPanel" style="margin-top:22px; display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px;"></div>
+
+  <p style="margin-top:20px; font-size:11px; color:#aaa; letter-spacing:0.02em;">
+    資料來源：Federal Reserve, CME FedWatch Tool &nbsp;｜&nbsp; 2026 預期路徑為 FedWatch 隱含利率，非官方預測
+  </p>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script>
+function genLabels(from, to) {
+  const out = [];
+  let [y,m] = from.split('-').map(Number);
+  const [ey,em] = to.split('-').map(Number);
+  while(y<ey||(y===ey&&m<=em)){
+    out.push(`${y}-${String(m).padStart(2,'0')}`);
+    m++; if(m>12){m=1;y++;}
+  }
+  return out;
+}
+const LABELS = genLabels('2015-01','2026-12');
+const idx = l => LABELS.indexOf(l);
+
+// Actual Fed Funds Rate (upper bound)
+const ACTUAL_MAP = {
+  '2015-01':0.25,'2015-02':0.25,'2015-03':0.25,'2015-04':0.25,'2015-05':0.25,
+  '2015-06':0.25,'2015-07':0.25,'2015-08':0.25,'2015-09':0.25,'2015-10':0.25,
+  '2015-11':0.25,'2015-12':0.50,'2016-01':0.50,'2016-02':0.50,'2016-03':0.50,
+  '2016-04':0.50,'2016-05':0.50,'2016-06':0.50,'2016-07':0.50,'2016-08':0.50,
+  '2016-09':0.50,'2016-10':0.50,'2016-11':0.50,'2016-12':0.75,'2017-01':0.75,
+  '2017-02':0.75,'2017-03':1.00,'2017-04':1.00,'2017-05':1.00,'2017-06':1.25,
+  '2017-07':1.25,'2017-08':1.25,'2017-09':1.25,'2017-10':1.25,'2017-11':1.25,
+  '2017-12':1.50,'2018-01':1.50,'2018-02':1.50,'2018-03':1.75,'2018-04':1.75,
+  '2018-05':1.75,'2018-06':2.00,'2018-07':2.00,'2018-08':2.00,'2018-09':2.25,
+  '2018-10':2.25,'2018-11':2.25,'2018-12':2.50,'2019-01':2.50,'2019-02':2.50,
+  '2019-03':2.50,'2019-04':2.50,'2019-05':2.50,'2019-06':2.50,'2019-07':2.25,
+  '2019-08':2.25,'2019-09':2.00,'2019-10':1.75,'2019-11':1.75,'2019-12':1.75,
+  '2020-01':1.75,'2020-02':1.75,'2020-03':0.25,'2020-04':0.25,'2020-05':0.25,
+  '2020-06':0.25,'2020-07':0.25,'2020-08':0.25,'2020-09':0.25,'2020-10':0.25,
+  '2020-11':0.25,'2020-12':0.25,'2021-01':0.25,'2021-02':0.25,'2021-03':0.25,
+  '2021-04':0.25,'2021-05':0.25,'2021-06':0.25,'2021-07':0.25,'2021-08':0.25,
+  '2021-09':0.25,'2021-10':0.25,'2021-11':0.25,'2021-12':0.25,'2022-01':0.25,
+  '2022-02':0.25,'2022-03':0.50,'2022-04':0.50,'2022-05':1.00,'2022-06':1.75,
+  '2022-07':2.50,'2022-08':2.50,'2022-09':3.25,'2022-10':3.25,'2022-11':4.00,
+  '2022-12':4.50,'2023-01':4.50,'2023-02':4.75,'2023-03':5.00,'2023-04':5.00,
+  '2023-05':5.25,'2023-06':5.25,'2023-07':5.50,'2023-08':5.50,'2023-09':5.50,
+  '2023-10':5.50,'2023-11':5.50,'2023-12':5.50,'2024-01':5.50,'2024-02':5.50,
+  '2024-03':5.50,'2024-04':5.50,'2024-05':5.50,'2024-06':5.50,'2024-07':5.50,
+  '2024-08':5.50,'2024-09':5.00,'2024-10':5.00,'2024-11':4.75,'2024-12':4.50,
+  '2025-01':4.50,'2025-02':4.50,'2025-03':4.50,'2025-04':4.50,'2025-05':4.50,
+  '2025-06':4.50,'2025-07':4.50,'2025-08':4.50,'2025-09':4.25,'2025-10':4.00,
+  '2025-11':4.00,'2025-12':3.75,
+};
+
+// FedWatch implied path: starts from current rate, projects slight easing
+// Current: 3.50–3.75% (mid: 3.625%), market expects ~2 cuts in 2026 to ~3.0–3.25%
+const FEDWATCH_MAP = {
+  '2025-12':3.75,
+  '2026-01':3.75,'2026-02':3.75,'2026-03':3.75,'2026-04':3.75,
+  '2026-05':3.75,'2026-06':3.625,'2026-07':3.50,'2026-08':3.50,
+  '2026-09':3.375,'2026-10':3.25,'2026-11':3.25,'2026-12':3.25,
+};
+
+const actualData   = LABELS.map(l => ACTUAL_MAP[l]   !== undefined ? ACTUAL_MAP[l]   : null);
+const fedwatchData = LABELS.map(l => FEDWATCH_MAP[l] !== undefined ? FEDWATCH_MAP[l] : null);
+
+const EVENTS = [
+  {
+    month:'2015-12', label:'首次升息：零利率終結', tag:'actual',
+    desc:'2008 年後維持 7 年的零利率終結，Fed 啟動緩步升息週期。每次僅 25bp，市場稱為「史上最温和升息」。'
+  },
+  {
+    month:'2019-07', label:'預防性降息三連切', tag:'actual',
+    desc:'貿易戰壓制景氣，Fed 以「預防性」理由連降三次各 25bp。非衰退觸發，為景氣中段保險性寬鬆，類似 1995 年操作。'
+  },
+  {
+    month:'2020-03', label:'COVID 緊急降息至零', tag:'actual',
+    desc:'兩週內緊急降息 150bp 至 0–0.25%，同步啟動無限量 QE。2008 年後首次零利率，維持整整兩年。'
+  },
+  {
+    month:'2022-03', label:'史上最快升息週期', tag:'actual',
+    desc:'通膨飆至 8.5%，Fed 全年 7 次升息共 +425bp，單次最大 75bp 連續 4 次。為 1980 年代 Volcker 後最激進的緊縮。'
+  },
+  {
+    month:'2022-06', label:'CPI 達 9.1%：40 年高峰', tag:'macro',
+    desc:'通膨觸及 1981 年以來最高點。核心 PCE 超過 5%，Fed 別無選擇持續暴力升息，市場一度擔憂硬著陸。'
+  },
+  {
+    month:'2023-07', label:'升息終點 5.25–5.50%', tag:'actual',
+    desc:'最後一次升息，利率達 23 年新高。Fed 宣示「higher for longer」，此後維持不變長達 14 個月。'
+  },
+  {
+    month:'2024-01', label:'預期落差：市場押注 6 次降息', tag:'expect',
+    desc:'年初 FedWatch 定價全年降息 6 次（-150bp）至 3.5%。實際僅降 3 次共 -100bp，第一刀遲至 9 月。預期嚴重高估。'
+  },
+  {
+    month:'2024-06', label:'最長暫停期：連續 8 次按兵不動', tag:'macro',
+    desc:'核心 PCE 黏滯於 2.6–2.8%，Fed 連續 8 次會議維持利率不動，為 2006 年後最長暫停期，市場一再重定價。'
+  },
+  {
+    month:'2024-09', label:'首次降息 −50bp（超預期）', tag:'actual',
+    desc:'距上次升息 14 個月後首次寬鬆，一次降 50bp 超出多數預期。Powell 點名就業市場軟化是關鍵觸發因素。'
+  },
+  {
+    month:'2025-01', label:'預期落差：市場押注 4 次降息', tag:'expect',
+    desc:'關稅政策重啟前，市場預期 2025 年降 4 次至 3.5%。實際：再通膨風險加上關稅衝擊，全年僅降 3 次至 3.75%。'
+  },
+  {
+    month:'2025-04', label:'關稅衝擊，Fed 拒絕救市', tag:'macro',
+    desc:'川普對等關稅引發股債匯三殺，市場呼籲緊急降息。Fed 以通膨再升風險為由拒絕，暫停降息長達 5 個月。'
+  },
+  {
+    month:'2026-01', label:'FedWatch：2026 年僅剩 1–2 次降息空間', tag:'expect',
+    desc:'市場預期 2026 年再降 1–2 次至 3.25%，低於年初預期。FOMC 點陣圖僅預期 1 次。核心通膨距 2% 目標仍有距離，Fed 強調數據依賴。'
+  },
+  {
+    month:'2026-03', label:'通膨再抬頭，降息路徑收窄', tag:'macro',
+    desc:'關稅效應推升 CPI，2026 Q1–Q2 通膨數據反彈。Fed 維持 3.75% 不動，市場對年內降息預期持續收斂，高利率對股市估值壓力持續。'
+  },
+];
+
+const TAG_COLOR = { actual:'#1a56c4', expect:'#666', macro:'#444' };
+const TAG_BG    = { actual:'#eef3fc', expect:'#f4f4f4', macro:'#f9f9f9' };
+const TAG_LABEL = { actual:'政策決議', expect:'預期落差', macro:'總體背景' };
+let currentFilter = 'all';
+
+function buildChart() {
+  const canvas = document.getElementById('fedChart');
+  new Chart(canvas.getContext('2d'), {
+    type:'line',
+    data:{
+      labels: LABELS,
+      datasets:[
+        {
+          label:'實際利率',
+          data: actualData,
+          borderColor:'#aaaaaa',
+          backgroundColor:'rgba(180,180,180,0.10)',
+          borderWidth:2.5,
+          pointRadius:0,
+          pointHoverRadius:5,
+          pointHoverBackgroundColor:'#888',
+          tension:0.05,
+          fill:true,
+          order:2,
+        },
+        {
+          label:'FedWatch 隱含路徑',
+          data: fedwatchData,
+          borderColor:'#1a56c4',
+          backgroundColor:'rgba(26,86,196,0.10)',
+          borderWidth:3,
+          pointRadius:0,
+          pointHoverRadius:5,
+          pointHoverBackgroundColor:'#1a56c4',
+          tension:0.3,
+          fill:true,
+          order:1,
+        }
+      ]
+    },
+    options:{
+      responsive:true, maintainAspectRatio:false,
+      plugins:{ legend:{display:false}, tooltip:{enabled:false} },
+      scales:{
+        x:{
+          ticks:{
+            autoSkip:true, maxTicksLimit:12, maxRotation:0,
+            color:'#888', font:{size:13},
+            callback:(v,i)=> LABELS[i]&&LABELS[i].endsWith('-01') ? LABELS[i].slice(0,4) : ''
+          },
+          grid:{color:'rgba(0,0,0,0.05)'}
+        },
+        y:{
+          min:0, max:6,
+          ticks:{color:'#888', font:{size:13}, stepSize:1, callback:v=>v+'%'},
+          grid:{color:'rgba(0,0,0,0.05)'}
+        }
+      },
+      animation:false,
+      onHover:(e, els, chart)=>{
+        const tt = document.getElementById('tt');
+        if(!els.length){ tt.style.display='none'; return; }
+        const i = els[0].index;
+        const lbl = LABELS[i];
+        const val = actualData[i] ?? fedwatchData[i];
+        const rect = chart.canvas.parentElement.getBoundingClientRect();
+        let x = e.native.clientX - rect.left + 14;
+        let y = e.native.clientY - rect.top - 40;
+        if(x > rect.width-260) x -= 280;
+        if(y < 0) y = 8;
+
+        const matched = EVENTS.filter(ev=>ev.month===lbl);
+        const evHTML = matched.map(ev=>`
+          <div style="margin-top:9px;padding:8px 10px;border-left:3px solid ${TAG_COLOR[ev.tag]};background:${TAG_BG[ev.tag]};">
+            <div style="font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:${TAG_COLOR[ev.tag]};margin-bottom:3px;">${TAG_LABEL[ev.tag]}</div>
+            <div style="font-weight:600;font-size:13px;color:#111;margin-bottom:3px;">${ev.label}</div>
+            <div style="font-size:12px;color:#444;line-height:1.55;">${ev.desc}</div>
+          </div>`).join('');
+
+        tt.innerHTML=`
+          <div style="font-size:13px;font-weight:600;color:#111;border-bottom:1px solid #e0e0e0;padding-bottom:6px;margin-bottom:2px;">
+            ${lbl}&nbsp;<span style="color:${fedwatchData[i]!==null?'#1a56c4':'#888'}">${val!==null?val.toFixed(2)+'%':'—'}</span>
+          </div>${evHTML||'<div style="color:#999;font-size:12px;margin-top:6px;">此時段無標注事件，請滑動至關鍵月份</div>'}`;
+        tt.style.display='block';
+        tt.style.left=x+'px'; tt.style.top=y+'px';
+      }
+    }
+  });
+  document.getElementById('fedChart').addEventListener('mouseleave',()=>{
+    document.getElementById('tt').style.display='none';
+  });
+}
+
+function renderPanel(filter){
+  const panel = document.getElementById('eventPanel');
+  const list = filter==='all' ? EVENTS : EVENTS.filter(e=>e.tag===filter);
+  panel.innerHTML = list.map(e=>`
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+        <span class="tag-pill" style="background:${TAG_COLOR[e.tag]}">${TAG_LABEL[e.tag]}</span>
+        <span style="font-size:12px;color:#999;">${e.month}</span>
+      </div>
+      <div style="font-size:14px;font-weight:600;color:#111;margin-bottom:4px;">${e.label}</div>
+      <div style="font-size:13px;color:#555;line-height:1.6;">${e.desc}</div>
+    </div>`).join('');
+}
+
+function filterEvents(tag,btn){
+  currentFilter=tag;
+  document.querySelectorAll('.evt-btn').forEach(b=>b.classList.remove('active'));
+  btn.classList.add('active');
+  renderPanel(tag);
+}
+
+buildChart();
+renderPanel('all');
+</script>
